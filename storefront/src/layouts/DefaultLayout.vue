@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, computed, watchEffect } from 'vue'
+import { ref, onMounted, onUnmounted, watchEffect } from 'vue'
 import { useI18n } from 'vue-i18n'
 import AppHeader from '@/components/AppHeader.vue'
 import AppFooter from '@/components/AppFooter.vue'
@@ -13,6 +13,7 @@ import AppIcon from '@/components/AppIcon.vue'
 
 const { t } = useI18n()
 const settings = useSettingsStore()
+const checkingMaintenance = ref(true)
 const maintenanceMode = ref(false)
 const maintenanceMessage = ref('')
 const noticeModalRef = ref<InstanceType<typeof NoticeModal> | null>(null)
@@ -49,7 +50,7 @@ watchEffect(() => {
   }
 })
 
-// 启动:同步恢复缓存配置(首帧即显示后台 logo/站名,不闪默认品牌)→ 网络拉取最新覆盖
+// 缓存仅供网络失败时兜底，确认维护状态前不挂载商城和普通公告。
 settings.restore()
 const current = settings.config
 maintenanceMode.value = !!current?.maintenance_mode
@@ -67,13 +68,18 @@ onMounted(async () => {
       maintenanceMode.value = true
       maintenanceMessage.value = e?.response?.data?.message || t('layout.maintenanceDefault')
     }
+  } finally {
+    checkingMaintenance.value = false
   }
 })
 </script>
 
 <template>
+  <div v-if="checkingMaintenance" role="status" class="min-h-screen flex items-center justify-center bg-surface-subtle">
+    {{ t('common.loading') }}
+  </div>
   <!-- 维护模式 -->
-  <div v-if="maintenanceMode" class="min-h-screen flex items-center justify-center bg-surface-subtle">
+  <div v-else-if="maintenanceMode" class="min-h-screen flex items-center justify-center bg-surface-subtle">
     <div class="bg-white rounded-card border border-border p-10 shadow-card text-center max-w-md">
       <div class="text-6xl mb-4 inline-flex"><AppIcon name="ri:tools-line" class="w-16 h-16" /></div>
       <h1 class="text-xl font-bold text-ink mb-2">{{ t('layout.maintenanceTitle') }}</h1>

@@ -33,6 +33,7 @@ class StorefrontConfig
         'order_query_faqs', 'trade_captcha', 'order_close_minutes', 'contact_type',
         'guest_checkout', 'require_contact', 'register_open', 'register_type',
         'captcha_register', 'captcha_login', 'username_min_length', 'forget_type',
+        'maintenance_mode', 'maintenance_message',
         'site_notice', 'site_name', 'site_url', 'site_logo', 'site_favicon', 'site_description', 'site_keywords',
         'brand_slogan', 'brand_slogan_en', 'brand_secure', 'brand_secure_en',
         'brand_privacy', 'brand_privacy_en', 'footer_about', 'footer_links',
@@ -265,6 +266,9 @@ class StorefrontConfig
     public static function public(): array
     {
         $config = array_intersect_key(self::all(), array_flip(self::PUBLIC_KEYS));
+        $config['maintenance_mode'] = (bool) $config['maintenance_mode'];
+        // 未开始维护时，不公开后台预先编辑的维护文案。
+        $config['maintenance_message'] = $config['maintenance_mode'] ? (string) $config['maintenance_message'] : '';
         $config['site_notice'] = HtmlContentSanitizer::sanitize((string) ($config['site_notice'] ?? ''));
 
         foreach (['site_url', 'site_logo', 'site_favicon'] as $key) {
