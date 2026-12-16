@@ -123,10 +123,19 @@ class CardService
         }
     }
 
+    /** 已绑定订单、已锁定或已发货的卡密不参与启用和禁用。 */
+    private function toggleableCards(array $cardIds): Builder
+    {
+        return Card::whereIn('id', $cardIds)
+            ->whereNull('locked_at')
+            ->whereNull('used_at')
+            ->where(fn (Builder $query) => $query->whereNull('order_id')->orWhere('order_id', 0));
+    }
+
     /** 批量禁用(unused → disabled;锁定中的卡需先解锁,防止破坏在途订单绑定) */
     public function disable(array $cardIds): int
     {
-        return Card::whereIn('id', $cardIds)
+        return $this->toggleableCards($cardIds)
             ->where('status', Card::STATUS_UNUSED)
             ->update(['status' => Card::STATUS_DISABLED]);
     }
@@ -134,7 +143,7 @@ class CardService
     /** 批量启用(disabled → unused) */
     public function enable(array $cardIds): int
     {
-        return Card::whereIn('id', $cardIds)
+        return $this->toggleableCards($cardIds)
             ->where('status', Card::STATUS_DISABLED)
             ->update(['status' => Card::STATUS_UNUSED]);
     }

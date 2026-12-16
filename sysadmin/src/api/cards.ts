@@ -143,7 +143,7 @@ export const importCards = (data: ImportCardsPayload) => {
   })
 }
 
-/** 禁用卡密(unused/locked → disabled) */
+/** 禁用卡密(unused → disabled) */
 export const disableCards = (ids: number[]) =>
   request.post<{ disabled: number }>({ url: '/admin/cards/disable', data: { ids } })
 

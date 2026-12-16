@@ -121,13 +121,11 @@
             >
               {{ t('zcard.card.markSold') }}
             </ElButton>
-            <ElButton
-              type="warning"
-              :disabled="selectedIds.length === 0"
-              @click="handleBatchDisable"
-            >
-              {{ t('zcard.card.batchDisable') }}
-              <span v-if="selectedIds.length">({{ selectedIds.length }})</span>
+            <ElButton type="warning" :disabled="statusBusy || !disableIds.length" @click="handleBatchStatus(false)">
+              {{ t('zcard.card.batchDisable') }} ({{ disableIds.length }})
+            </ElButton>
+            <ElButton type="success" :disabled="statusBusy || !enableIds.length" @click="handleBatchStatus(true)">
+              {{ t('zcard.card.batchEnable') }} ({{ enableIds.length }})
             </ElButton>
             <ElButton
               type="danger"
@@ -150,7 +148,7 @@
             style="width: 100%"
             @selection-change="handleSelectionChange"
           >
-            <ElTableColumn type="selection" width="45" />
+            <ElTableColumn type="selection" width="45" :selectable="canSelect" />
             <ElTableColumn prop="id" :label="t('zcard.common.id')" width="80" />
             <ElTableColumn :label="t('zcard.card.cardContent')" min-width="200" align="center" show-overflow-tooltip>
               <template #default="{ row }">
@@ -185,8 +183,7 @@
                 <ElTooltip :content="disabledTooltip(row.status)" placement="top">
                   <ElSwitch
                     :model-value="row.status === 'disabled'"
-                    :disabled="row.status === 'used'"
-                    :loading="row._statusLoading"
+                    :disabled="statusBusy || !canToggle(row)"
                     @change="(val) => handleDisabledToggle(row, val)"
                   />
                 </ElTooltip>
@@ -562,6 +559,7 @@
   /** 是否禁用开关的 hover 提示文案 */
   const disabledTooltip = (s: CardStatus): string => {
     const base = statusLabel(s)
+    if (s === 'locked') return t('zcard.card.lockedHint')
     if (s === 'used') {
       return `${base} - ${t('zcard.common.confirm') === '确定' ? '已售出，不可切换' : 'Sold, cannot toggle'}`
     }
@@ -571,26 +569,31 @@
     return `${base} - ${t('zcard.common.confirm') === '确定' ? '打开开关以禁用' : 'Turn on to disable'}`
   }
 
-  /** 表格内独立的“是否禁用”切换 */
-  const handleDisabledToggle = async (row: Card, val: boolean | string | number) => {
-    const disabled = Boolean(val)
-    ;(row as any)._statusLoading = true
+  const statusBusy = ref(false)
+  const canSelect = (row: Card) => row.status !== 'used'
+  const canToggle = (row: Card) => (row.status === 'unused' || row.status === 'disabled')
+    && !row.order_id && !row.locked_at && !row.used_at
+
+  const changeStatus = async (ids: number[], enable: boolean) => {
+    if (statusBusy.value || !ids.length) return
+    statusBusy.value = true
     try {
-      if (disabled) {
-        await disableCards([row.id])
-        row.status = 'disabled'
-        ElMessage.success(t('zcard.card.disabled'))
+      const count = enable ? (await enableCards(ids)).enabled : (await disableCards(ids)).disabled
+      if (count === ids.length) {
+        ElMessage.success(t(enable ? 'zcard.card.enabled' : 'zcard.card.disabled') + ' (' + count + ')')
       } else {
-        await enableCards([row.id])
-        row.status = 'unused'
-        ElMessage.success(t('zcard.card.enabled'))
+        ElMessage.warning(t('zcard.card.statusChanged', { count, total: ids.length }))
       }
-      fetchStats()
     } catch {
-      // 拦截器处理；状态保持不变
+      // 请求错误由拦截器提示，仍从服务端刷新真实状态。
     } finally {
-      ;(row as any)._statusLoading = false
+      await Promise.all([fetchData(), fetchStats()])
+      statusBusy.value = false
     }
+  }
+
+  const handleDisabledToggle = (row: Card, val: boolean | string | number) => {
+    if (canToggle(row)) return changeStatus([row.id], !val)
   }
 
   /** 商品列表 */
@@ -707,50 +710,22 @@
     if (val === 'batches' && batches.value.length === 0) fetchBatches()
   })
 
-  /** 禁用单条卡密 */
-  const handleDisable = (row: Card) => {
-    ElMessageBox.confirm(t('zcard.card.disableOneConfirm', { id: row.id }), t('zcard.card.disableTitle'), {
-      confirmButtonText: t('zcard.common.ok'),
-      cancelButtonText: t('zcard.common.cancel'),
-      type: 'warning'
-    })
-      .then(async () => {
-        try {
-          await disableCards([row.id])
-          ElMessage.success(t('zcard.card.disabled'))
-          fetchData()
-          fetchStats()
-        } catch {
-          // 拦截器处理
-        }
-      })
-      .catch(() => {
-        // 取消
-      })
-  }
+  const disableIds = computed(() => selection.value.filter(c => canToggle(c) && c.status === 'unused').map(c => c.id))
+  const enableIds = computed(() => selection.value.filter(c => canToggle(c) && c.status === 'disabled').map(c => c.id))
 
-  /** 批量禁用 */
-  const handleBatchDisable = () => {
-    if (selectedIds.value.length === 0) {
-      ElMessage.warning(t('zcard.card.selectFirst'))
+  const handleBatchStatus = async (enable: boolean) => {
+    const ids = enable ? enableIds.value : disableIds.value
+    if (!ids.length || statusBusy.value) return
+    try {
+      await ElMessageBox.confirm(
+        t(enable ? 'zcard.card.confirmEnableCount' : 'zcard.card.confirmDisableCount', { count: ids.length }),
+        t(enable ? 'zcard.card.batchEnable' : 'zcard.card.batchDisable'),
+        { confirmButtonText: t('zcard.common.ok'), cancelButtonText: t('zcard.common.cancel'), type: 'warning' }
+      )
+    } catch {
       return
     }
-    ElMessageBox.confirm(t('zcard.card.disableConfirm'), t('zcard.card.disableTitle'), {
-      confirmButtonText: t('zcard.common.ok'),
-      cancelButtonText: t('zcard.common.cancel'),
-      type: 'warning'
-    })
-      .then(async () => {
-        try {
-          const res = await disableCards(selectedIds.value)
-          ElMessage.success(t('zcard.card.disabled') + ` (${res.disabled})`)
-          fetchData()
-          fetchStats()
-        } catch {
-          // 拦截器处理
-        }
-      })
-      .catch(() => {})
+    await changeStatus(ids, enable)
   }
 
   /** 批量锁定（仅对未使用卡密生效） */
@@ -1190,6 +1165,7 @@
 
   .table-header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     margin-bottom: 16px;
